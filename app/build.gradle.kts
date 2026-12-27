@@ -8,8 +8,8 @@ android {
         applicationId = "pl.tymon.pilotmibox"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "2.1"
     }
 
     // Staly klucz testowy: dzieki niemu nowe wersje instaluja sie na stare.

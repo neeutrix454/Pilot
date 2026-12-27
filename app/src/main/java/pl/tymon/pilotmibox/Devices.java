@@ -7,20 +7,15 @@ import java.util.List;
 
 /** Zapisane urzadzenia. */
 final class Devices {
-    enum Type { MIBOX, SAMSUNG, SAMSUNG_IR }
-
     static final class Device {
         final int id;
-        final Type type;
-        final String name, host, mac;
+        final String name, host;
         String secret;
 
-        Device(int id, Type type, String name, String host, String mac, String secret) {
+        Device(int id, String name, String host, String secret) {
             this.id = id;
-            this.type = type;
             this.name = name;
             this.host = host;
-            this.mac = mac;
             this.secret = secret;
         }
     }
@@ -31,16 +26,19 @@ final class Devices {
 
     Devices(SharedPreferences prefs) {
         this.prefs = prefs;
+        List<Device> old = new ArrayList<>();
         for (String s : prefs.getString("ids", "").split(",")) {
             if (s.isEmpty()) continue;
             String k = "d" + s + ".";
-            all.add(new Device(Integer.parseInt(s), Type.valueOf(prefs.getString(k + "type", "MIBOX")),
-                    prefs.getString(k + "name", ""), prefs.getString(k + "host", ""),
-                    prefs.getString(k + "mac", null), prefs.getString(k + "secret", null)));
+            Device d = new Device(Integer.parseInt(s), prefs.getString(k + "name", ""),
+                    prefs.getString(k + "host", ""), prefs.getString(k + "secret", null));
+            all.add(d);
+            // Samsungi z wersji 2.0 obsluguje teraz SmartThings.
+            if (!"MIBOX".equals(prefs.getString(k + "type", "MIBOX"))) old.add(d);
         }
+        for (Device d : old) remove(d);
         if (all.isEmpty() && prefs.contains("host")) { // dane z wersji 1.0
-            save(Type.MIBOX, prefs.getString("name", "Mi Box"), prefs.getString("host", ""), null,
-                    prefs.getString("pin", null));
+            save(prefs.getString("name", "Mi Box"), prefs.getString("host", ""), prefs.getString("pin", null));
             prefs.edit().remove("host").remove("name").remove("pin").apply();
         }
         String cur = prefs.getString("current", "");
@@ -48,23 +46,23 @@ final class Devices {
         if (current == null && !all.isEmpty()) current = all.get(0);
     }
 
-    /** Dodaje urzadzenie albo zastepuje to o tym samym typie i adresie. */
-    void save(Type type, String name, String host, String mac, String secret) {
+    /** Dodaje urzadzenie albo zastepuje to o tym samym adresie. */
+    void save(String name, String host, String secret) {
         int id = 0, place = all.size();
         for (int i = 0; i < all.size(); i++) {
             Device d = all.get(i);
-            if (d.type == type && d.host.equals(host)) {
+            if (d.host.equals(host)) {
                 place = i;
                 id = d.id;
             }
         }
         if (id == 0) for (Device d : all) id = Math.max(id, d.id);
         if (place == all.size()) id++;
-        Device d = new Device(id, type, name, host, mac, secret);
+        Device d = new Device(id, name, host, secret);
         if (place == all.size()) all.add(d); else all.set(place, d);
         String k = "d" + id + ".";
-        prefs.edit().putString(k + "type", type.name()).putString(k + "name", name).putString(k + "host", host)
-                .putString(k + "mac", mac).putString(k + "secret", secret).putString("ids", ids()).apply();
+        prefs.edit().putString(k + "name", name).putString(k + "host", host)
+                .putString(k + "secret", secret).putString("ids", ids()).apply();
         select(d);
     }
 

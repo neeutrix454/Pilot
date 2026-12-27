@@ -1,30 +1,27 @@
 package pl.tymon.pilotmibox;
 
-/** Wspolny interfejs pilotow: Mi Box, Samsung przez Wi-Fi i Samsung na podczerwien. */
+/** Polecenia i stany pilota. */
 interface Remote {
-    enum State { CONNECTING, WAITING, READY, OFFLINE, NEEDS_PAIRING }
+    enum State { CONNECTING, READY, OFFLINE, NEEDS_PAIRING }
 
     enum App {
-        YOUTUBE("YouTube", "https://www.youtube.com", "111299001912"),
-        NETFLIX("Netflix", "https://www.netflix.com/title", "3201907018807", "11101200001"),
-        PRIME("Prime Video", "https://app.primevideo.com", "3201910019365", "3201512006785"),
-        DISNEY("Disney+", "https://www.disneyplus.com", "3201901017640", "3202009021709", "3202204027038");
+        YOUTUBE("YouTube", "https://www.youtube.com"),
+        NETFLIX("Netflix", "https://www.netflix.com/title"),
+        PRIME("Prime Video", "https://app.primevideo.com"),
+        DISNEY("Disney+", "https://www.disneyplus.com");
 
         final String label, link;
-        /** Samsung uzywa roznych numerow zaleznie od rocznika telewizora. */
-        final String[] samsungIds;
 
-        App(String label, String link, String... samsungIds) {
+        App(String label, String link) {
             this.label = label;
             this.link = link;
-            this.samsungIds = samsungIds;
         }
     }
 
     /** Metody sa wolane z watku w tle. */
     interface Listener {
         void onState(State state);
-        /** Odcisk certyfikatu (Mi Box) lub token (Samsung) do zapamietania; null usuwa zapisany. */
+        /** Odcisk certyfikatu Mi Boxa do zapamietania. */
         void onSecret(String secret);
     }
 
