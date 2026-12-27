@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="d1.type">MIBOX</string>
+    <string name="current">2</string>
+    <string name="d1.name">Mi Box</string>
+    <string name="ids">1</string>
+    <string name="cert">..</string>
+    <string name="d1.host">10.0.2.99</string>
+    <string name="key">..</string>
+</map>
