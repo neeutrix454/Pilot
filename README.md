@@ -24,7 +24,7 @@ Samsungi z lat 2014–2015 używają innego, szyfrowanego protokołu i działaj�
 3. Wybierz urządzenie z listy albo wpisz jego adres IP.
 4. Mi Box: przepisz 6-znakowy kod z telewizora. Samsung: wybierz „Zezwól” na telewizorze.
 
-Włączanie Samsunga przez Wi-Fi wymaga w telewizorze opcji włączania przez sieć komórkową/Wi-Fi.
+Włączanie Samsunga przez Wi-Fi wymaga w telewizorze włączonej opcji uruchamiania urządzeniem mobilnym (Power On with Mobile).
 
 Mi Box musi mieć usługę **Android TV Remote Service** w wersji 5 lub nowszej
 (Ustawienia → Aplikacje → Pokaż wszystkie → Android TV Remote Service).
