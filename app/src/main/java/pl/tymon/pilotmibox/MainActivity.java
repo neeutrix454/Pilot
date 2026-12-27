@@ -60,7 +60,7 @@ public class MainActivity extends Activity {
     private Finder finder;
     private LinearLayout content, list;
     private TextView status, fix;
-    private boolean started, onRemote, asked;
+    private boolean started, onRemote, asked, asking;
     private int pairingRun;
 
     @Override protected void onCreate(Bundle state) {
@@ -139,8 +139,10 @@ public class MainActivity extends Activity {
     private void resumeNetwork() {
         if (!started) return;
         if (!allowed()) {
+            if (asking) return; // okno zgody jest jeszcze otwarte
             if (!asked) {
                 asked = true;
+                asking = true;
                 requestPermissions(new String[]{LOCAL_NETWORK}, 1);
             } else {
                 showProblem("Bez zgody na dostęp do sieci lokalnej pilot nie połączy się przez Wi-Fi.",
@@ -163,6 +165,7 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
+        asking = false;
         resumeNetwork();
     }
 
@@ -329,7 +332,7 @@ public class MainActivity extends Activity {
         list.setOrientation(LinearLayout.VERTICAL);
         content.addView(list, gap(8));
         content.addView(row("Wpisz adres IP", "Gdy urządzenie nie pojawia się na liście", this::askAddress), gap(16));
-        content.addView(row("Telewizor Samsung", "Otwórz pilota w SmartThings", this::openSmartThings), gap(8));
+        content.addView(row("Telewizor Samsung", "Otwórz aplikację SmartThings", this::openSmartThings), gap(8));
         if (devices.all.isEmpty()) return;
         content.addView(label("Twoje urządzenia", 18, TEXT, true), gap(28));
         for (Devices.Device d : devices.all) {
