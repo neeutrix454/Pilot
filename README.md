@@ -1,7 +1,15 @@
-# Pilot Mi Box
+# Pilot TV
 
-Pilot do Mi Boxa (i innych urządzeń z Android TV / Google TV) przez Wi-Fi. Działa na Androidzie 8–17.
-Bez reklam, konta i podczerwieni. To niezależna aplikacja, niezwiązana z Xiaomi ani Google.
+Pilot do Mi Boxa (i innych urządzeń z Android TV / Google TV) oraz telewizorów Samsung. Działa na Androidzie 8–17.
+Bez reklam i konta. To niezależna aplikacja, niezwiązana z Xiaomi, Google ani Samsungiem.
+
+| Urządzenie | Połączenie |
+|---|---|
+| Mi Box, Android TV, Google TV | Wi-Fi |
+| Samsung od 2016 r. (Tizen) | Wi-Fi |
+| Samsung, także starszy | podczerwień, jeśli telefon ma nadajnik |
+
+Samsungi z lat 2014–2015 używają innego, szyfrowanego protokołu i działają tylko na podczerwień.
 
 ## Budowanie APK na GitHubie
 
@@ -11,10 +19,12 @@ Bez reklam, konta i podczerwieni. To niezależna aplikacja, niezwiązana z Xiaom
 
 ## Pierwsze uruchomienie
 
-1. Telefon i Mi Box muszą być w tej samej sieci Wi-Fi.
+1. Telefon i urządzenie muszą być w tej samej sieci Wi-Fi.
 2. Na Androidzie 17 zezwól na dostęp do urządzeń w pobliżu / sieci lokalnej.
-3. Wybierz Mi Box z listy albo wpisz jego adres IP.
-4. Przepisz 6-znakowy kod z telewizora.
+3. Wybierz urządzenie z listy albo wpisz jego adres IP.
+4. Mi Box: przepisz 6-znakowy kod z telewizora. Samsung: wybierz „Zezwól” na telewizorze.
+
+Włączanie Samsunga przez Wi-Fi wymaga w telewizorze opcji włączania przez sieć komórkową/Wi-Fi.
 
 Mi Box musi mieć usługę **Android TV Remote Service** w wersji 5 lub nowszej
 (Ustawienia → Aplikacje → Pokaż wszystkie → Android TV Remote Service).

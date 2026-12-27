@@ -9,18 +9,8 @@ import java.util.concurrent.RejectedExecutionException;
 
 import javax.net.ssl.SSLSocket;
 
-/** Stale polaczenie pilota (port 6466). Samo laczy sie ponownie po zerwaniu. */
-final class RemoteClient {
-    enum State { CONNECTING, READY, OFFLINE, NEEDS_PAIRING }
-
-    /** Metody sa wolane z watku w tle. */
-    interface Listener {
-        void onState(State state);
-        void onPin(String fingerprint);
-    }
-
-    static final int SHORT = 3, LONG_START = 1, LONG_END = 2;
-
+/** Stale polaczenie z Mi Boxem (port 6466). Samo laczy sie ponownie po zerwaniu. */
+final class RemoteClient implements Remote {
     // ping | klawisze | tekst | zasilanie | glosnosc | linki aplikacji
     private static final int FEATURES = 1 | 2 | 4 | 32 | 64 | 512;
 
@@ -44,27 +34,27 @@ final class RemoteClient {
         this.listener = listener;
     }
 
-    void start() {
+    @Override public void start() {
         new Thread(this::run, "pilot").start();
     }
 
-    void close() {
+    @Override public void close() {
         closed = true;
         ready = false;
         sender.execute(this::closeSocket);
         sender.shutdown();
     }
 
-    void key(int code, int direction) {
+    @Override public void key(int code, int direction) {
         post(new Pb().msg(10, new Pb().num(1, code).num(2, direction)));
     }
 
-    void openLink(String link) {
-        post(new Pb().msg(90, new Pb().str(1, link)));
+    @Override public void openApp(App app) {
+        post(new Pb().msg(90, new Pb().str(1, app.link)));
     }
 
     /** Wpisuje tekst do pola, ktore jest aktywne na telewizorze. */
-    void text(String value) {
+    @Override public void text(String value) {
         if (value.isEmpty()) return;
         int cursor = value.length() - 1;
         Pb object = new Pb().num(1, cursor).num(2, cursor).str(3, value);
@@ -155,7 +145,7 @@ final class RemoteClient {
                 if (!ready) {
                     if (pin == null) {
                         pin = Identity.fingerprint(Identity.peer(s));
-                        listener.onPin(pin);
+                        listener.onSecret(pin);
                     }
                     ready = true;
                     report(State.READY);

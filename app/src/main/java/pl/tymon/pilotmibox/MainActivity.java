@@ -31,6 +31,7 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -52,8 +53,10 @@ public class MainActivity extends Activity {
     private final Set<String> found = new HashSet<>();
     private SharedPreferences prefs;
     private Identity identity;
-    private RemoteClient remote;
-    private Finder finder;
+    private Devices devices;
+    private Remote remote;
+    private Finder miFinder, samsungFinder;
+    private SamsungNet.Search search;
     private LinearLayout content, list;
     private TextView status, fix;
     private boolean started, onRemote, asked;
@@ -92,7 +95,8 @@ public class MainActivity extends Activity {
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }
-        if (prefs.contains("host")) showRemote(); else showDevices();
+        devices = new Devices(prefs);
+        if (devices.current != null) showRemote(); else showDevices();
     }
 
     private Identity loadIdentity() throws GeneralSecurityException {
@@ -133,23 +137,29 @@ public class MainActivity extends Activity {
 
     private void resumeNetwork() {
         if (!started) return;
-        if (!allowed()) {
+        boolean infrared = onRemote && devices.current.type == Devices.Type.SAMSUNG_IR;
+        if (!infrared && !allowed()) {
             if (!asked) {
                 asked = true;
                 requestPermissions(new String[]{LOCAL_NETWORK}, 1);
             } else {
-                showProblem("Bez zgody na dostęp do sieci lokalnej pilot nie połączy się z Mi Boxem.",
+                showProblem("Bez zgody na dostęp do sieci lokalnej pilot nie połączy się przez Wi-Fi.",
                         "Otwórz ustawienia zgody", () -> startActivity(new Intent(
                                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                 Uri.fromParts("package", getPackageName(), null))));
             }
             return;
         }
-        if (onRemote) connect(); else search();
+        if (onRemote) connect(); else find();
     }
 
     private void stopNetwork() {
-        if (finder != null) { finder.stop(); finder = null; }
+        if (miFinder != null) {
+            miFinder.stop();
+            samsungFinder.stop();
+            search.stop();
+            miFinder = null;
+        }
         if (remote != null) { remote.close(); remote = null; }
     }
 
@@ -158,50 +168,103 @@ public class MainActivity extends Activity {
         resumeNetwork();
     }
 
-    private void search() {
-        if (finder != null) return;
+    private void find() {
+        if (miFinder != null) return;
         status.setText("Szukam urządzeń w sieci Wi-Fi…");
         fix.setVisibility(View.GONE);
-        finder = new Finder(this, (name, host) -> {
-            if (onRemote || !found.add(host)) return;
-            list.addView(row(name, host, () -> pair(name, host)), gap(8));
-            status.setText("Wybierz swój Mi Box:");
-        });
-        finder.start();
+        miFinder = new Finder(this, "_androidtvremote2._tcp", (name, host) ->
+                addFound(name, "Mi Box / Android TV · " + host, host, () -> pair(name, host)));
+        samsungFinder = new Finder(this, "_samsungmsf._tcp", (name, host) -> checkSamsung(host));
+        search = new SamsungNet.Search(this::checkSamsung);
+        miFinder.start();
+        samsungFinder.start();
+        search.start();
+    }
+
+    /** Odpowiadaja rozne urzadzenia, wiec upewniamy sie, ze to telewizor Samsung. */
+    private void checkSamsung(String host) {
+        new Thread(() -> {
+            SamsungNet.Info info = SamsungNet.info(identity, host);
+            if (info != null) main.post(() -> addFound(info.name, "Samsung · " + host, host,
+                    () -> addDevice(Devices.Type.SAMSUNG, info.name, host, info.mac)));
+        }, "sprawdzanie").start();
+    }
+
+    private void addFound(String name, String detail, String host, Runnable onClick) {
+        if (onRemote || devices.hasHost(host) || !found.add(host)) return;
+        list.addView(row(name, detail, onClick), gap(8));
+        status.setText("Wybierz urządzenie, aby je dodać:");
+    }
+
+    private void addDevice(Devices.Type type, String name, String host, String mac) {
+        pairingRun++;
+        devices.save(type, name, host, mac, null);
+        openRemote();
+    }
+
+    private void openRemote() {
+        stopNetwork();
+        showRemote();
+        resumeNetwork();
     }
 
     private void connect() {
         if (remote != null) return;
         fix.setVisibility(View.GONE);
-        RemoteClient[] self = new RemoteClient[1];
-        self[0] = new RemoteClient(identity, prefs.getString("host", ""), 6466, prefs.getString("pin", null),
-                new RemoteClient.Listener() {
-                    @Override public void onState(RemoteClient.State state) {
-                        main.post(() -> { if (remote == self[0]) showState(state); });
-                    }
-                    @Override public void onPin(String pin) {
-                        main.post(() -> { if (remote == self[0]) prefs.edit().putString("pin", pin).apply(); });
-                    }
-                });
+        Devices.Device device = devices.current;
+        Remote[] self = new Remote[1];
+        Remote.Listener listener = new Remote.Listener() {
+            @Override public void onState(Remote.State state) {
+                main.post(() -> { if (remote == self[0]) showState(state); });
+            }
+            @Override public void onSecret(String secret) {
+                main.post(() -> devices.secret(device, secret));
+            }
+        };
+        switch (device.type) {
+            case SAMSUNG:
+                self[0] = new SamsungClient(identity, device.host, device.mac, device.secret, listener);
+                break;
+            case SAMSUNG_IR:
+                self[0] = new SamsungIr(this, listener);
+                break;
+            default:
+                self[0] = new RemoteClient(identity, device.host, 6466, device.secret, listener);
+        }
         remote = self[0];
         remote.start();
     }
 
-    private void showState(RemoteClient.State state) {
+    private void showState(Remote.State state) {
+        Devices.Device d = devices.current;
         switch (state) {
             case CONNECTING:
                 status.setText("Łączę…");
                 break;
+            case WAITING:
+                status.setText("Wybierz „Zezwól” na ekranie telewizora.");
+                break;
             case READY:
-                status.setText("Połączono");
+                status.setText(d.type == Devices.Type.SAMSUNG_IR ? "Skieruj górę telefonu na telewizor." : "Połączono");
                 fix.setVisibility(View.GONE);
                 break;
             case OFFLINE:
-                status.setText("Brak połączenia. Sprawdź, czy Mi Box jest włączony i w tej samej sieci Wi-Fi.");
+                status.setText(d.type == Devices.Type.SAMSUNG_IR ? "Ten telefon nie wysłał sygnału podczerwieni."
+                        : d.type == Devices.Type.SAMSUNG
+                        ? "Brak połączenia. Jeśli telewizor jest wyłączony, naciśnij przycisk zasilania."
+                        : "Brak połączenia. Sprawdź, czy Mi Box jest włączony i w tej samej sieci Wi-Fi.");
                 break;
             case NEEDS_PAIRING:
-                showProblem("Mi Box nie przyjął połączenia. Sparuj go ponownie.", "Sparuj ponownie",
-                        () -> pair(prefs.getString("name", "Mi Box"), prefs.getString("host", "")));
+                if (d.type == Devices.Type.SAMSUNG) {
+                    showProblem("Telewizor nie dał zgody. Sprawdź w jego ustawieniach Menedżer połączeń urządzeń, "
+                            + "czy „Pilot” nie jest zablokowany.", "Połącz ponownie", () -> {
+                        stopNetwork();
+                        resumeNetwork();
+                    });
+                } else {
+                    showProblem("Mi Box nie przyjął połączenia. Sparuj go ponownie.", "Sparuj ponownie",
+                            () -> pair(d.name, d.host));
+                }
                 break;
         }
     }
@@ -276,10 +339,8 @@ public class MainActivity extends Activity {
                     main.post(() -> {
                         if (run != pairingRun) return;
                         dialog.dismiss();
-                        stopNetwork();
-                        prefs.edit().putString("host", host).putString("name", name).remove("pin").apply();
-                        showRemote();
-                        resumeNetwork();
+                        devices.save(Devices.Type.MIBOX, name, host, null, null);
+                        openRemote();
                     });
                 } catch (PairingClient.WrongCode e) {
                     main.post(() -> {
@@ -309,19 +370,36 @@ public class MainActivity extends Activity {
         onRemote = false;
         found.clear();
         content.removeAllViews();
-        content.addView(label("Pilot Mi Box", 26, TEXT, true), gap(12));
+        content.addView(label("Pilot TV", 26, TEXT, true), gap(12));
         addStatus();
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         content.addView(list, gap(8));
-        content.addView(row("Wpisz adres IP", "Gdy Mi Box nie pojawia się na liście", this::askAddress), gap(24));
-        if (prefs.contains("host")) {
-            content.addView(row("Wróć do pilota", prefs.getString("name", "Mi Box"), () -> {
+        content.addView(row("Wpisz adres IP", "Gdy urządzenie nie pojawia się na liście", this::askAddress), gap(16));
+        if (SamsungIr.available(this)) {
+            content.addView(row("Samsung na podczerwień", "Także starsze telewizory bez Wi-Fi",
+                    () -> addDevice(Devices.Type.SAMSUNG_IR, "Samsung IR", "ir", null)), gap(8));
+        }
+        if (devices.all.isEmpty()) return;
+        content.addView(label("Twoje urządzenia", 18, TEXT, true), gap(28));
+        for (Devices.Device d : devices.all) {
+            LinearLayout line = line();
+            line.addView(row(d.name, d.type == Devices.Type.MIBOX ? "Mi Box / Android TV"
+                    : d.type == Devices.Type.SAMSUNG ? "Samsung · Wi-Fi" : "Samsung · podczerwień", () -> {
                 pairingRun++;
-                stopNetwork();
-                showRemote();
-                resumeNetwork();
-            }), gap(8));
+                devices.select(d);
+                openRemote();
+            }), new LinearLayout.LayoutParams(0, -2, 1));
+            line.addView(action("Usuń", () -> new AlertDialog.Builder(this)
+                    .setTitle("Usunąć „" + d.name + "”?")
+                    .setPositiveButton("Usuń", (x, w) -> {
+                        devices.remove(d);
+                        showDevices();
+                        resumeNetwork();
+                    })
+                    .setNegativeButton("Anuluj", null)
+                    .show()));
+            content.addView(line, gap(8));
         }
     }
 
@@ -329,16 +407,33 @@ public class MainActivity extends Activity {
         EditText input = field("np. 192.168.1.50");
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Adres IP Mi Boxa")
-                .setMessage("Na Mi Boxie: Ustawienia → Sieć i internet → nazwa Twojej sieci.")
+                .setTitle("Adres IP urządzenia")
+                .setMessage("Znajdziesz go w ustawieniach sieci na Mi Boxie lub telewizorze.")
                 .setView(padded(input))
                 .setPositiveButton("Połącz", (d, w) -> {
                     String host = input.getText().toString().trim();
-                    if (!host.isEmpty()) pair("Mi Box", host);
+                    if (!host.isEmpty()) addByAddress(host);
                 })
                 .setNegativeButton("Anuluj", null)
                 .create();
         showWithKeyboard(dialog, input);
+    }
+
+    private void addByAddress(String host) {
+        if (!allowed()) {
+            resumeNetwork();
+            return;
+        }
+        int run = ++pairingRun;
+        status.setText("Sprawdzam " + host + "…");
+        new Thread(() -> {
+            SamsungNet.Info info = SamsungNet.info(identity, host);
+            main.post(() -> {
+                if (run != pairingRun) return;
+                if (info != null) addDevice(Devices.Type.SAMSUNG, info.name, host, info.mac);
+                else pair("Mi Box", host);
+            });
+        }, "adres").start();
     }
 
     // ---------- Ekran pilota ----------
@@ -347,57 +442,85 @@ public class MainActivity extends Activity {
         onRemote = true;
         content.removeAllViews();
 
-        LinearLayout top = line();
-        TextView name = label(prefs.getString("name", "Mi Box"), 20, TEXT, true);
-        name.setMaxLines(1);
-        top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView change = label("Zmień", 15, ACCENT, true);
-        change.setGravity(Gravity.CENTER);
-        change.setMinHeight(dp(48));
-        change.setPadding(dp(12), 0, dp(12), 0);
-        change.setBackground(shape(Color.TRANSPARENT, 24));
-        change.setOnClickListener(v -> { showDevices(); resumeNetwork(); });
-        top.addView(change);
+        Devices.Type type = devices.current.type;
+        boolean samsung = type != Devices.Type.MIBOX, wifi = type != Devices.Type.SAMSUNG_IR;
+
+        LinearLayout top = line(), chips = line();
+        for (Devices.Device d : devices.all) {
+            boolean active = d == devices.current;
+            TextView chip = label(d.name, 15, active ? BG : TEXT, true);
+            chip.setMaxLines(1);
+            chip.setGravity(Gravity.CENTER);
+            chip.setMinHeight(dp(48));
+            chip.setPadding(dp(16), 0, dp(16), 0);
+            chip.setBackground(shape(active ? ACCENT : SURFACE, 24));
+            chip.setSelected(active);
+            chip.setOnClickListener(v -> {
+                if (d == devices.current) return;
+                devices.select(d);
+                openRemote();
+            });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+            p.rightMargin = dp(8);
+            chips.addView(chip, p);
+        }
+        HorizontalScrollView strip = new HorizontalScrollView(this);
+        strip.setHorizontalScrollBarEnabled(false);
+        strip.addView(chips);
+        top.addView(strip, new LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(action("Urządzenia", () -> { showDevices(); resumeNetwork(); }));
         content.addView(top);
         addStatus();
 
-        LinearLayout first = line();
-        View power = key(R.drawable.ic_power, "Zasilanie", KeyEvent.KEYCODE_POWER, Mode.HOLD, SURFACE);
+        View power = key(R.drawable.ic_power, "Zasilanie", KeyEvent.KEYCODE_POWER,
+                samsung ? Mode.TAP : Mode.HOLD, SURFACE);
         ((ImageView) power).setColorFilter(RED);
-        addKey(first, power);
-        addKey(first, icon(R.drawable.ic_keyboard, "Wpisz tekst", SURFACE, this::askText));
-        addKey(first, key(R.drawable.ic_menu, "Menu", KeyEvent.KEYCODE_MENU, Mode.TAP, SURFACE));
-        content.addView(first, gap(12));
+        View keyboard = wifi ? icon(R.drawable.ic_keyboard, "Wpisz tekst", SURFACE, this::askText) : null;
+        addRow(12, power, keyboard, samsung
+                ? key(R.drawable.ic_source, "Źródło", KeyEvent.KEYCODE_TV_INPUT, Mode.TAP, SURFACE)
+                : key(R.drawable.ic_menu, "Menu", KeyEvent.KEYCODE_MENU, Mode.TAP, SURFACE));
 
         content.addView(pad(), centered(264, 264, 16));
 
-        LinearLayout nav = line();
-        addKey(nav, key(R.drawable.ic_back, "Wstecz", KeyEvent.KEYCODE_BACK, Mode.TAP, SURFACE));
-        addKey(nav, key(R.drawable.ic_home, "Ekran główny", KeyEvent.KEYCODE_HOME, Mode.HOLD, SURFACE));
-        addKey(nav, key(R.drawable.ic_mute, "Wycisz", KeyEvent.KEYCODE_VOLUME_MUTE, Mode.TAP, SURFACE));
-        content.addView(nav, gap(16));
-
-        LinearLayout volume = line();
-        addKey(volume, key(R.drawable.ic_minus, "Ciszej", KeyEvent.KEYCODE_VOLUME_DOWN, Mode.REPEAT, SURFACE));
-        TextView caption = label("Głośność", 14, MUTED, false);
-        caption.setGravity(Gravity.CENTER);
-        volume.addView(caption, new LinearLayout.LayoutParams(0, -2, 1));
-        addKey(volume, key(R.drawable.ic_plus, "Głośniej", KeyEvent.KEYCODE_VOLUME_UP, Mode.REPEAT, SURFACE));
-        content.addView(volume, gap(12));
-
-        LinearLayout media = line();
-        addKey(media, key(R.drawable.ic_rew, "Przewiń w tył", KeyEvent.KEYCODE_MEDIA_REWIND, Mode.REPEAT, SURFACE));
-        addKey(media, key(R.drawable.ic_playpause, "Odtwórz lub wstrzymaj", KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, Mode.TAP, SURFACE));
-        addKey(media, key(R.drawable.ic_ff, "Przewiń w przód", KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, Mode.REPEAT, SURFACE));
-        content.addView(media, gap(12));
-
-        LinearLayout apps1 = line(), apps2 = line();
-        addApp(apps1, "YouTube", "https://www.youtube.com");
-        addApp(apps1, "Netflix", "https://www.netflix.com/title");
-        addApp(apps2, "Prime Video", "https://app.primevideo.com");
-        addApp(apps2, "Disney+", "https://www.disneyplus.com");
-        content.addView(apps1, gap(16));
-        content.addView(apps2, gap(8));
+        addRow(16, key(R.drawable.ic_back, "Wstecz", KeyEvent.KEYCODE_BACK, Mode.TAP, SURFACE),
+                key(R.drawable.ic_home, "Ekran główny", KeyEvent.KEYCODE_HOME, Mode.HOLD, SURFACE),
+                key(R.drawable.ic_mute, "Wycisz", KeyEvent.KEYCODE_VOLUME_MUTE, Mode.TAP, SURFACE));
+        addRow(12, key(R.drawable.ic_minus, "Ciszej", KeyEvent.KEYCODE_VOLUME_DOWN, Mode.REPEAT, SURFACE),
+                caption("Głośność"),
+                key(R.drawable.ic_plus, "Głośniej", KeyEvent.KEYCODE_VOLUME_UP, Mode.REPEAT, SURFACE));
+        View rewind = key(R.drawable.ic_rew, "Przewiń w tył", KeyEvent.KEYCODE_MEDIA_REWIND, Mode.REPEAT, SURFACE);
+        View forward = key(R.drawable.ic_ff, "Przewiń w przód", KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, Mode.REPEAT, SURFACE);
+        if (samsung) {
+            addRow(12, key(R.drawable.ic_down, "Poprzedni kanał", KeyEvent.KEYCODE_CHANNEL_DOWN, Mode.REPEAT, SURFACE),
+                    caption("Kanał"),
+                    key(R.drawable.ic_up, "Następny kanał", KeyEvent.KEYCODE_CHANNEL_UP, Mode.REPEAT, SURFACE));
+            addRow(12, rewind, key(R.drawable.ic_play, "Odtwórz", KeyEvent.KEYCODE_MEDIA_PLAY, Mode.TAP, SURFACE),
+                    key(R.drawable.ic_pause, "Wstrzymaj", KeyEvent.KEYCODE_MEDIA_PAUSE, Mode.TAP, SURFACE), forward);
+        } else {
+            addRow(12, rewind, key(R.drawable.ic_playpause, "Odtwórz lub wstrzymaj",
+                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, Mode.TAP, SURFACE), forward);
+        }
+        if (wifi) {
+            addRow(16, app(Remote.App.YOUTUBE), app(Remote.App.NETFLIX));
+            addRow(8, app(Remote.App.PRIME), app(Remote.App.DISNEY));
+        }
+        if (samsung) {
+            addRow(16, word("Menu", KeyEvent.KEYCODE_MENU, 15), word("Program", KeyEvent.KEYCODE_GUIDE, 15),
+                    word("Info", KeyEvent.KEYCODE_INFO, 15));
+            for (int i = 0; i < 3; i++) {
+                View[] digits = new View[3];
+                for (int k = 0; k < 3; k++) {
+                    int n = 3 * i + k + 1;
+                    digits[k] = word("" + n, KeyEvent.KEYCODE_0 + n, 20);
+                }
+                addRow(i == 0 ? 16 : 8, digits);
+            }
+            addRow(8, caption(""), word("0", KeyEvent.KEYCODE_0, 20), caption(""));
+            addRow(16, color("Czerwony", KeyEvent.KEYCODE_PROG_RED, 0xFFD64550),
+                    color("Zielony", KeyEvent.KEYCODE_PROG_GREEN, 0xFF3FA45B),
+                    color("Żółty", KeyEvent.KEYCODE_PROG_YELLOW, 0xFFE0B83A),
+                    color("Niebieski", KeyEvent.KEYCODE_PROG_BLUE, 0xFF3D78D6));
+        }
     }
 
     private View pad() {
@@ -422,6 +545,8 @@ public class MainActivity extends Activity {
     }
 
     private void askText() {
+        // Samsung podmienia cala zawartosc pola, wiec usuwanie znakow nie jest potrzebne.
+        boolean samsung = devices.current.type != Devices.Type.MIBOX;
         EditText input = field("Tekst");
         input.setInputType(InputType.TYPE_CLASS_TEXT);
         AlertDialog dialog = new AlertDialog.Builder(this)
@@ -431,18 +556,20 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Wyślij", (d, w) -> {
                     if (remote != null) remote.text(input.getText().toString());
                 })
-                .setNeutralButton("Usuń znak", null)
+                .setNeutralButton(samsung ? null : "Usuń znak", null)
                 .setNegativeButton("Zamknij", null)
                 .create();
         showWithKeyboard(dialog, input);
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
-                .setOnClickListener(v -> send(KeyEvent.KEYCODE_DEL, RemoteClient.SHORT));
+        if (!samsung) {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+                    .setOnClickListener(v -> send(KeyEvent.KEYCODE_DEL, Remote.SHORT));
+        }
     }
 
-    /** Przyciski glosnosci telefonu steruja glosnoscia Mi Boxa. */
+    /** Przyciski glosnosci telefonu steruja glosnoscia wybranego urzadzenia. */
     @Override public boolean onKeyDown(int code, KeyEvent event) {
         if (onRemote && isVolume(code)) {
-            send(code, RemoteClient.SHORT);
+            send(code, Remote.SHORT);
             return true;
         }
         return super.onKeyDown(code, event);
@@ -457,18 +584,18 @@ public class MainActivity extends Activity {
     }
 
     private void bind(View view, int code, Mode mode) {
-        view.setOnClickListener(v -> send(code, RemoteClient.SHORT)); // takze dla TalkBack
+        view.setOnClickListener(v -> send(code, Remote.SHORT)); // takze dla TalkBack
         view.setOnTouchListener(new View.OnTouchListener() {
             private boolean held;
             private final Runnable hold = new Runnable() {
                 @Override public void run() {
                     if (mode == Mode.REPEAT) {
-                        send(code, RemoteClient.SHORT);
+                        send(code, Remote.SHORT);
                         main.postDelayed(this, 120);
                     } else {
                         held = true;
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                        send(code, RemoteClient.LONG_START);
+                        send(code, Remote.LONG_START);
                     }
                 }
             };
@@ -479,7 +606,7 @@ public class MainActivity extends Activity {
                         held = false;
                         v.setPressed(true);
                         v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                        if (mode == Mode.REPEAT) send(code, RemoteClient.SHORT);
+                        if (mode == Mode.REPEAT) send(code, Remote.SHORT);
                         if (mode != Mode.TAP) {
                             v.getParent().requestDisallowInterceptTouchEvent(true);
                             main.postDelayed(hold, mode == Mode.REPEAT ? 400 : 550);
@@ -489,7 +616,7 @@ public class MainActivity extends Activity {
                     case MotionEvent.ACTION_CANCEL:
                         main.removeCallbacks(hold);
                         v.setPressed(false);
-                        if (held) send(code, RemoteClient.LONG_END);
+                        if (held) send(code, Remote.LONG_END);
                         else if (mode != Mode.REPEAT && e.getActionMasked() == MotionEvent.ACTION_UP) v.performClick();
                         held = false;
                         return true;
@@ -530,22 +657,60 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    private void addKey(LinearLayout row, View key) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(60), 1);
-        p.setMargins(dp(5), 0, dp(5), 0);
-        row.addView(key, p);
+    /** Uklada przyciski w rownych kolumnach; null pomija przycisk. */
+    private void addRow(int top, View... keys) {
+        LinearLayout row = line();
+        for (View key : keys) {
+            if (key == null) continue;
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(56), 1);
+            p.setMargins(dp(5), 0, dp(5), 0);
+            row.addView(key, p);
+        }
+        content.addView(row, gap(top));
     }
 
-    private void addApp(LinearLayout row, String name, String link) {
-        TextView v = label(name, 15, TEXT, true);
-        v.setGravity(Gravity.CENTER);
-        v.setBackground(shape(SURFACE, 16));
+    private View app(Remote.App app) {
+        TextView v = button(app.label, 15, SURFACE);
         v.setOnClickListener(x -> {
-            if (remote != null) remote.openLink(link);
+            if (remote != null) remote.openApp(app);
         });
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(52), 1);
-        p.setMargins(dp(5), 0, dp(5), 0);
-        row.addView(v, p);
+        return v;
+    }
+
+    private View word(String text, int code, int size) {
+        TextView v = button(text, size, SURFACE);
+        bind(v, code, Mode.TAP);
+        return v;
+    }
+
+    private View color(String name, int code, int color) {
+        TextView v = button("", 15, color);
+        v.setContentDescription(name);
+        bind(v, code, Mode.TAP);
+        return v;
+    }
+
+    private TextView button(String text, int size, int color) {
+        TextView v = label(text, size, TEXT, true);
+        v.setGravity(Gravity.CENTER);
+        v.setBackground(shape(color, 16));
+        return v;
+    }
+
+    private View caption(String text) {
+        TextView v = label(text, 14, MUTED, false);
+        v.setGravity(Gravity.CENTER);
+        return v;
+    }
+
+    private TextView action(String text, Runnable onClick) {
+        TextView v = label(text, 15, ACCENT, true);
+        v.setGravity(Gravity.CENTER);
+        v.setMinHeight(dp(48));
+        v.setPadding(dp(12), 0, dp(12), 0);
+        v.setBackground(shape(Color.TRANSPARENT, 24));
+        v.setOnClickListener(x -> onClick.run());
+        return v;
     }
 
     private View row(String title, String detail, Runnable onClick) {

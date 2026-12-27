@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Pilot Mi Box</string>
+    <string name="app_name">Pilot TV</string>
     <color name="bg">#14171C</color>
     <color name="accent">#5CC8B0</color>
     <style name="AppTheme" parent="android:Theme.Material.NoActionBar">

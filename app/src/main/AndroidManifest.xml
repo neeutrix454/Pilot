@@ -4,6 +4,10 @@
     <!-- Android 17+: dostep do urzadzen w domowej sieci Wi-Fi -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
+    <!-- Podczerwien, jesli telefon ma nadajnik -->
+    <uses-permission android:name="android.permission.TRANSMIT_IR" />
+    <uses-feature android:name="android.hardware.consumerir" android:required="false" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

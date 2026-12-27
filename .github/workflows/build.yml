@@ -25,8 +25,9 @@ jobs:
           name: PilotMiBox
           path: PilotMiBox.apk
       - name: Opublikuj APK w Releases
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete najnowsza --cleanup-tag --yes || true
-          gh release create najnowsza PilotMiBox.apk --target "$GITHUB_SHA" --title "Pilot Mi Box" --notes "Najnowszy APK"
+          gh release create najnowsza PilotMiBox.apk --target "$GITHUB_SHA" --title "Pilot TV" --notes "Najnowszy APK"

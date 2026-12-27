@@ -13,20 +13,22 @@ import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.List;
 
-/** Szuka w sieci Wi-Fi urzadzen z usluga pilota Android TV. */
+/** Szuka w sieci Wi-Fi urzadzen oglaszajacych podana usluge. */
 @SuppressWarnings("deprecation")
 final class Finder {
     interface Listener { void onFound(String name, String host); }
 
     private final NsdManager nsd;
+    private final String type;
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayDeque<NsdServiceInfo> queue = new ArrayDeque<>();
     private NsdManager.DiscoveryListener discovery;
     private boolean resolving;
 
-    Finder(Context context, Listener listener) {
+    Finder(Context context, String type, Listener listener) {
         nsd = (NsdManager) context.getSystemService(Context.NSD_SERVICE);
+        this.type = type;
         this.listener = listener;
     }
 
@@ -37,13 +39,13 @@ final class Finder {
                 main.post(() -> { queue.add(info); resolveNext(); });
             }
             @Override public void onServiceLost(NsdServiceInfo info) { }
-            @Override public void onDiscoveryStarted(String type) { }
-            @Override public void onDiscoveryStopped(String type) { }
-            @Override public void onStartDiscoveryFailed(String type, int error) { main.post(() -> discovery = null); }
-            @Override public void onStopDiscoveryFailed(String type, int error) { }
+            @Override public void onDiscoveryStarted(String t) { }
+            @Override public void onDiscoveryStopped(String t) { }
+            @Override public void onStartDiscoveryFailed(String t, int error) { main.post(() -> discovery = null); }
+            @Override public void onStopDiscoveryFailed(String t, int error) { }
         };
         try {
-            nsd.discoverServices("_androidtvremote2._tcp", NsdManager.PROTOCOL_DNS_SD, discovery);
+            nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, discovery);
         } catch (RuntimeException e) {
             discovery = null; // brak zgody lub Wi-Fi: zostaje reczne wpisanie IP
         }
