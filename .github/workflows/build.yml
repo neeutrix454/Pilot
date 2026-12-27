@@ -1,6 +1,7 @@
 name: Zbuduj APK
 on:
   push:
+    branches: [samsung-test]
   workflow_dispatch:
 permissions:
   contents: write
@@ -31,3 +32,9 @@ jobs:
         run: |
           gh release delete najnowsza --cleanup-tag --yes || true
           gh release create najnowsza PilotMiBox.apk --target "$GITHUB_SHA" --title "Pilot TV" --notes "Najnowszy APK"
+      - run: bash ci/run.sh
+        timeout-minutes: 20
+      - if: always()
+        run: |
+          git config user.name Claude; git config user.email noreply@anthropic.com
+          git checkout -- app; git checkout -b samsung-shots; git add -f shots; git commit -qm shots; git push -f origin samsung-shots
